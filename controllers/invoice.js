@@ -8,6 +8,7 @@ import { checkInvoice, checkLine } from "../utils/invoiceCheck.js";
 import { aliasKey, buildIndex, matchLine } from "../utils/invoiceMatch.js";
 import { priceEntry, recordNewPrice, recordPriceChange, safely } from "../utils/priceHistory.js";
 import { DAILY_SCAN_LIMIT, damascusDay, nextQuota } from "../utils/scanQuota.js";
+import { clearsRetailPrice } from "../utils/retailPrice.js";
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // Vercel أصلاً ما بيقبل أكبر من 4.5MB
@@ -161,6 +162,8 @@ const updateLine = async (userId, line) => {
   }
 
   const before = priceEntry(userId, product, null);
+  // الفاتورة ما فيها سعر مبيع، فإذا تغيّرت العملة سعر المبيع القديم بيصير غلط
+  if (clearsRetailPrice(product, { currency: line.currency })) product.retailPrice = null;
   for (const f of fields) product[f] = line[f];
   product.wholesaleUnitPrice = round(product.wholesalePackagePrice / product.unitsPerPackage);
   product.latestWholeprice = new Date();

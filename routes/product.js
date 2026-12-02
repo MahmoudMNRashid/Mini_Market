@@ -24,6 +24,9 @@ const v = {
   currency: () => body("currency").isIn(["USD", "SYP"]).withMessage('العملة لازم تكون "USD" أو "SYP"'),
   categoryId: () => body("categoryId").optional({ values: "null" }).isMongoId()
     .withMessage("معرّف الفئة غير صالح"),
+  // null ← بيمسح سعر المبيع
+  retailPrice: () => body("retailPrice").optional({ values: "null" }).isFloat({ min: 0 }).toFloat()
+    .withMessage("سعر المبيع لازم يكون رقم موجب"),
 };
 
 const BULK_MAX = 2000;
@@ -37,7 +40,7 @@ const listValidators = [
 ];
 
 const createValidators = [
-  v.productName(), v.wholesalePackagePrice(), v.unitsPerPackage(), v.currency(), v.categoryId(),
+  v.productName(), v.wholesalePackagePrice(), v.unitsPerPackage(), v.currency(), v.categoryId(), v.retailPrice(),
 ];
 
 const updateValidators = [
@@ -47,6 +50,9 @@ const updateValidators = [
   v.unitsPerPackage().optional(),
   v.currency().optional(),
   v.categoryId(),
+  v.retailPrice(),
+  // true ← بيجدّد تاريخ السعر بلا تغيير (تأكيد إنو السعر لسا صح)
+  body("confirmPrice").optional().isBoolean().withMessage("confirmPrice لازم يكون true أو false").toBoolean(),
 ];
 
 // ربط فئة بمنتجات كتير بطلب واحد (أداة dev-tools/categories.html)

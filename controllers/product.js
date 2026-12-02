@@ -4,6 +4,8 @@ import Category from "../models/category.js";
 import PriceHistory from "../models/priceHistory.js";
 import { httpError, isDuplicateKey } from "../utils/httpError.js";
 import { buildSearch } from "../utils/search.js";
+import { clearsRetailPrice } from "../utils/retailPrice.js";
+import { confirmsPrice } from "../utils/priceConfirm.js";
 import {
   HISTORY_LIMIT,
   priceChanged as didPriceChange,
@@ -115,7 +117,7 @@ export const getProducts = async (req, res, next) => {
 
 // ── إضافة منتج ─────────────────────────────────────────────────────────────
 export const createProduct = async (req, res, next) => {
-  const { productName, wholesalePackagePrice, unitsPerPackage, currency, categoryId = null } = req.body;
+  const { productName, wholesalePackagePrice, unitsPerPackage, currency, categoryId = null, retailPrice = null } = req.body;
 
   try {
     await assertCategoryOwned(categoryId, req.userId);
@@ -129,6 +131,7 @@ export const createProduct = async (req, res, next) => {
       currency,
       latestWholeprice: new Date(),
       categoryId: categoryId || null,
+      retailPrice,
     });
     await safely(() => recordNewPrice(req.userId, product, "manual"));
 
@@ -141,10 +144,10 @@ export const createProduct = async (req, res, next) => {
 };
 
 // ── تعديل منتج (جزئي: بتبعت بس الحقول اللي بدك تغيّرها) ──────────────────
-// categoryId: null ← بيصير بدون فئة
+// categoryId: null ← بيصير بدون فئة. retailPrice: null ← بلا سعر مبيع
 export const updateProduct = async (req, res, next) => {
   const { productId } = req.params;
-  const fields = ["productName", "wholesalePackagePrice", "unitsPerPackage", "currency", "categoryId"];
+  const fields = ["productName", "wholesalePackagePrice", "unitsPerPackage", "currency", "categoryId", "retailPrice"];
 
   try {
     const product = await Product.findOne({ _id: productId, userId: req.userId });
@@ -157,6 +160,7 @@ export const updateProduct = async (req, res, next) => {
     const priceChanged = didPriceChange(product, req.body);
     // نسخة السعر القديم قبل ما نغيّر (للسجل)
     const before = priceChanged ? priceEntry(req.userId, product, null) : null;
+    if (clearsRetailPrice(product, req.body)) product.retailPrice = null;
 
     for (const f of fields) {
       if (req.body[f] !== undefined) product[f] = f === "categoryId" ? req.body[f] || null : req.body[f];
@@ -166,6 +170,9 @@ export const updateProduct = async (req, res, next) => {
       product.wholesaleUnitPrice = round(product.wholesalePackagePrice / product.unitsPerPackage);
       product.latestWholeprice = new Date();
     }
+
+    // تأكيد السعر بلا تغيير: بس بنجدّد التاريخ، بلا سجل
+    if (confirmsPrice(req.body, priceChanged)) product.latestWholeprice = new Date();
 
     await product.save();
     if (priceChanged) await safely(() => recordPriceChange(req.userId, before, product, "manual"));

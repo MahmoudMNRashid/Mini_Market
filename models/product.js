@@ -10,6 +10,8 @@ const productSchema = new Schema(
     wholesaleUnitPrice: { type: Number, required: true, min: 0 }, // بينحسب بالسيرفر
     currency: { type: String, required: true, enum: ["USD", "SYP"] },
     latestWholeprice: { type: Date, required: true }, // آخر مرة تغيّر فيها السعر
+    // سعر المبيع للوحدة بإيد صاحب المحل، بنفس عملة المنتج (null = ما في). ما بيغيّر latestWholeprice ولا السجل
+    retailPrice: { type: Number, min: 0, default: null },
     // ممكن تكون فئة أب أو ابن، أو null (بدون فئة)
     categoryId: { type: Schema.Types.ObjectId, ref: "CategoryV2", default: null },
   },

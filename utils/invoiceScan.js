@@ -2,10 +2,20 @@
 // هون منستخرج القيم متل ما هي مكتوبة بالفاتورة (خام)، والتحويل لحقول المنتج بيصير بخطوة بعدين
 import { GoogleGenAI } from "@google/genai";
 import { httpError } from "./httpError.js";
+import {
+  OPENROUTER_URL,
+  DEFAULT_GEMINI_MODEL,
+  buildChain,
+  nextStep,
+  attemptTimeout,
+  buildOpenRouterBody,
+  parseOpenRouterResponse,
+  parseModelJson,
+} from "./invoiceChain.js";
 
 // دالة مو ثابت: بالـ index.js الـ imports بتتنفذ قبل dotenv.config()
 // 3.6-flash هو اللي نجح بالتجربة (3.8 و 4-hydrogen كانوا مضغوطين 503 عالخطة المجانية)
-export const defaultModel = () => process.env.GEMINI_MODEL || "gemini-3.6-flash";
+export const defaultModel = () => process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
 
 // الـ client بينعمل أول مرة بس (lazy) لأنو dotenv لازم يكون اشتغل قبل
 let client = null;
@@ -28,7 +38,7 @@ export const INVOICE_SCHEMA = {
     date: { ...str, description: "Invoice date as written" },
     currency: {
       type: "string",
-      enum: ["USD", "SYP_NEW", "SYP_OLD", "UNKNOWN"],
+      enum: ["USD", "SYP", "UNKNOWN"],
       description: "Currency of the prices on this invoice",
     },
     invoiceTotal: { ...num, description: "Sum of the product lines as written on the invoice (before discounts/balances)" },
@@ -82,16 +92,22 @@ unitsPerPackage:
 
 Currency (prices are often written without any currency sign):
 - "USD" ONLY if the invoice explicitly shows dollars: $, دولار, or "العملة: $".
-- "SYP_NEW" if it says ليرة سورية جديدة, or there is no dollar sign and prices of single grocery items are in the tens / hundreds / low thousands (the new Syrian pound dropped two zeros).
-- "SYP_OLD" if line amounts are in the hundreds of thousands or millions.
+- "SYP" if it shows ل.س, ليرة, or there is no dollar sign and the amounts look like Syrian pounds.
 - Otherwise "UNKNOWN". Do not guess; the user will choose.
+- Always copy the numbers exactly as written. Never convert or rescale amounts between currencies.
 
 Handwriting:
 - If a handwritten line is partly illegible, give your best reading of the name and set confidence to "low". Never invent lines that are not there.
 - Handwritten invoices often have only a description, a quantity and a line total; leave packagePrice null if it is not written.`;
 
-// buffer: صورة الفاتورة، mimeType: image/jpeg | image/png | image/webp
-export const scanInvoice = async ({ buffer, mimeType, model = defaultModel(), timeoutMs = 0 }) => {
+// الـ JSON المطلوب بصيغة مثال (النماذج المجانية ما كلها بتدعم response_format)
+const JSON_HINT = `
+Reply with ONLY one JSON object, no markdown, no commentary, exactly this shape:
+{"supplier": string|null, "date": string|null, "currency": "USD"|"SYP"|"UNKNOWN", "invoiceTotal": number|null,
+ "lines": [{"name": string, "quantity": number|null, "unit": string|null, "packagePrice": number|null, "total": number|null, "unitsPerPackage": number|null, "confidence": "high"|"medium"|"low"}]}`;
+
+// ── محاولة وحدة على مزوّد ونموذج معيّن ──────────────────────────────────────
+const scanGemini = async ({ buffer, mimeType, model, timeoutMs }) => {
   const ai = getClient();
   const response = await ai.models.generateContent({
     model,
@@ -112,57 +128,74 @@ export const scanInvoice = async ({ buffer, mimeType, model = defaultModel(), ti
       ...(timeoutMs ? { abortSignal: AbortSignal.timeout(timeoutMs) } : {}),
     },
   });
+  const result = parseModelJson(response.text);
+  return { result, usage: response.usageMetadata ?? null, servedBy: model };
+};
 
-  const text = response.text;
-  if (!text) throw httpError(502, "ما قدرنا نقرا الفاتورة، جرّب صورة أوضح");
-
-  let result;
-  try {
-    result = JSON.parse(text);
-  } catch {
-    throw httpError(502, "ما قدرنا نقرا الفاتورة، جرّب مرة تانية", { raw: text.slice(0, 500) });
+const scanOpenRouter = async ({ buffer, mimeType, model, timeoutMs }) => {
+  const res = await fetch(OPENROUTER_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
+      "Content-Type": "application/json",
+      "X-Title": "PricePal",
+    },
+    body: JSON.stringify(
+      buildOpenRouterBody({ model, prompt: PROMPT + JSON_HINT, mimeType, base64: buffer.toString("base64") })
+    ),
+    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw Object.assign(new Error(json?.error?.message ?? `openrouter ${res.status}`), { status: res.status });
   }
-  if (!Array.isArray(result.lines)) result.lines = [];
-  return { result, usage: response.usageMetadata ?? null, model };
+  const { text, usage, servedBy } = parseOpenRouterResponse(json);
+  return { result: parseModelJson(text), usage, servedBy: servedBy ?? model };
 };
 
-// ── إعادة المحاولة بنماذج بديلة ───────────────────────────────────────────
-// الخطة المجانية بتعطي 503 (ضغط) كتير ← منجرّب النموذج التاني بدل ما نوقف
-const fallbackModels = () =>
-  (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-3.5-flash,gemini-3.7-flash")
-    .split(",")
-    .map((m) => m.trim())
-    .filter(Boolean);
-
-// أخطاء بتستاهل نجرّب نموذج تاني: ضغط، حصة، خطأ عندهم، مهلة، نموذج مو موجود
-const isRetryable = (err) => {
-  if (err?.name === "TimeoutError" || err?.name === "AbortError") return true;
-  const status = err?.status ?? err?.statusCode;
-  return [404, 429, 500, 502, 503, 504].includes(status);
+// provider: "gemini" (افتراضي) | "openrouter". للتجارب (dev-tools) وللسلسلة
+export const scanInvoice = async ({ buffer, mimeType, model, provider = "gemini", timeoutMs = 0 }) => {
+  const run = provider === "openrouter" ? scanOpenRouter : scanGemini;
+  const used = model ?? (provider === "gemini" ? defaultModel() : undefined);
+  const { result, usage, servedBy } = await run({ buffer, mimeType, model: used, timeoutMs });
+  return { result, usage, model: servedBy, provider };
 };
 
-const isBadKey = (err) => /API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(err?.message ?? "");
-
+// ── السلسلة: OpenRouter (4 نماذج مجانية) ثم Gemini ─────────────────────────
 // deadlineMs: الوقت الكلي المسموح (Vercel بيقطع الطلب بعد 100 ثانية: Settings → Functions)
 export const scanInvoiceWithFallback = async ({ buffer, mimeType, deadlineMs = Number(process.env.SCAN_DEADLINE_MS) || 85_000 }) => {
   const started = Date.now();
-  const models = [...new Set([defaultModel(), ...fallbackModels()])];
+  const chain = buildChain(process.env);
+  const skipped = new Set(); // مزوّدين مفتاحهم ما اشتغل
   let lastError = null;
+  let sawQuota = false;
 
-  for (const model of models) {
+  for (const [i, step] of chain.entries()) {
+    if (skipped.has(step.provider)) continue;
     const left = deadlineMs - (Date.now() - started);
-    if (left < 8_000) break; // ما في وقت كافي لمحاولة جديدة
+    // نحجز وقت لـ Gemini آخر السلسلة (إذا لسا ما وصلنا إلو)
+    const reserve = step.provider !== "gemini" && chain.some((s, j) => j > i && s.provider === "gemini") ? 20_000 : 0;
+    const timeoutMs = attemptTimeout({ provider: step.provider, left, reserve });
+    if (!timeoutMs) continue; // ما في وقت لهالمحاولة، يمكن بتبقى وحدة أرخص (Gemini)
+
     try {
-      return await scanInvoice({ buffer, mimeType, model, timeoutMs: Math.min(left, 40_000) });
+      const out = await scanInvoice({ buffer, mimeType, model: step.model, provider: step.provider, timeoutMs });
+      console.log(`invoice scan: ${step.provider}/${out.model} answered in ${Date.now() - started}ms (attempt ${i + 1}/${chain.length})`);
+      return { ...out, model: `${step.provider}/${out.model}` };
     } catch (err) {
-      if (err.statusCode) throw err; // httpError من عنا (جواب مو مفهوم…) ← ما في داعي نعيد
-      if (isBadKey(err)) throw httpError(503, "قراءة الفواتير مو مفعّلة على السيرفر، خبّرنا");
-      if (!isRetryable(err)) throw httpError(502, "ما قدرنا نقرا الفاتورة، جرّب صورة تانية");
-      console.warn(`invoice scan: ${model} failed (${err.status ?? err.name}), trying next`);
+      if (err.statusCode) throw err; // httpError من عنا (مثلاً ما في ولا مفتاح)
+      const action = nextStep(step.provider, err);
+      console.warn(`invoice scan: ${step.provider}/${step.model} failed (${err.status ?? err.code ?? err.name}) → ${action}`);
+      if (err.status === 429) sawQuota = true;
       lastError = err;
+      if (action === "abort") throw httpError(502, "ما قدرنا نقرا الفاتورة، جرّب صورة تانية");
+      if (action === "skipProvider") skipped.add(step.provider);
     }
   }
 
-  if (lastError?.status === 429) throw httpError(429, "خلصت حصة قراءة الفواتير لليوم، جرّب بكرا");
+  if (!chain.some((s) => !skipped.has(s.provider)) && lastError) {
+    throw httpError(503, "قراءة الفواتير مو مفعّلة على السيرفر، خبّرنا");
+  }
+  if (sawQuota && lastError?.status === 429) throw httpError(429, "خلصت حصة قراءة الفواتير لليوم، جرّب بكرا");
   throw httpError(503, "خدمة قراءة الفواتير مضغوطة هلق، جرّب بعد شوي");
 };

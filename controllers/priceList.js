@@ -2,6 +2,8 @@ import Product from "../models/product.js";
 import Category from "../models/category.js";
 import { httpError } from "../utils/httpError.js";
 import { roundSyp, ceilSyp } from "../utils/priceRound.js";
+import { directSyp } from "../utils/retailPrice.js";
+import { parseTiers, tierPrice } from "../utils/marginTiers.js";
 
 export const DEFAULT_MARGIN = 12.5; // نسبة الربح الافتراضية لقائمة الزبائن (%)
 
@@ -23,15 +25,34 @@ const retailRow = (p, rate, margin) => {
   return { _id: p._id, productName: p.productName, price: ceilSyp(unitSyp * (1 + margin / 100)) };
 };
 
+// سعر المبيع اللي كتبه صاحب المحل. price: null ← المنتج بيطلع بالقائمة بلا سعر («—»)
+const directRow = (p, rate) => ({ _id: p._id, productName: p.productName, price: directSyp(p, rate) });
+
+// سعر المبيع بالشرائح: الشريحة بتنختار بسعر الوحدة الخام بالليرة، والتقريب لفوق لأقرب 500 (utils/marginTiers.js)
+const tiersRow = (p, rate, tiers) => {
+  const unitSyp = (p.wholesalePackagePrice / p.unitsPerPackage) * (p.currency === "USD" ? rate : 1);
+  return { _id: p._id, productName: p.productName, price: tierPrice(unitSyp, tiers) };
+};
+
+// useDirect: سعر المبيع المكتوب بالمنتج بيغلب النسبة والشرائح، واللي ما إلو بيرجع للحساب العادي
+const withDirect = (calc, rate) => (p) => {
+  const direct = directSyp(p, rate);
+  return direct == null ? calc(p) : { _id: p._id, productName: p.productName, price: direct };
+};
+
 const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 const fmt = (n) => Number(n).toLocaleString("en-US");
 
 // ── قائمة أسعار فئة ────────────────────────────────────────────────────────
-// GET /api/v2/price-list?categoryId=<id>&rate=13500[&type=wholesale|retail][&margin=12.5][&format=html]
+// GET /api/v2/price-list?categoryId=<id>&rate=13500[&type=wholesale|retail][&pricing=margin|direct|tiers][&margin=12.5][&tiers=1000:100,*:8][&useDirect=1][&format=html]
 // wholesale (لصاحب المحل): العدد + سعر الطرد + سعر الوحدة
 // retail (للزبائن): الاسم + سعر المبيع للوحدة فقط (ما في أسعار جملة ولا سعر صرف)
+//   pricing=margin (الافتراضي): سعر الجملة + نسبة الربح
+//   pricing=direct: سعر المبيع المكتوب بالمنتج (retailPrice)، واللي ما إلو سعر بيطلع price: null
+//   pricing=tiers: شرائح الربح حسب سعر الوحدة (tiers=...)، تقريب لفوق لأقرب 500
+//   useDirect=1: retailPrice (إن وجد) بيغلب بوضعي margin و tiers
 // فئة أب ← منتجات الأب نفسه (بدون عنوان) + قسم لكل فئة فرعية
 export const getPriceList = async (req, res, next) => {
   try {
@@ -39,6 +60,7 @@ export const getPriceList = async (req, res, next) => {
     const type = req.query.type || "wholesale";
     const rate = req.query.rate ? Number(req.query.rate) : null;
     const margin = req.query.margin !== undefined ? Number(req.query.margin) : DEFAULT_MARGIN;
+    const pricing = type === "retail" ? req.query.pricing || "margin" : null;
 
     const category = await Category.findOne({ _id: categoryId, userId: req.userId }).lean();
     if (!category) throw httpError(404, "الفئة غير موجودة");
@@ -50,14 +72,29 @@ export const getPriceList = async (req, res, next) => {
     const allCategoryIds = [category._id, ...children.map((c) => c._id)];
     const products = await Product.find({ userId: req.userId, categoryId: { $in: allCategoryIds } })
       .sort({ productName: 1 })
-      .select("productName wholesalePackagePrice unitsPerPackage currency categoryId")
+      .select("productName wholesalePackagePrice unitsPerPackage currency categoryId retailPrice")
       .lean();
 
     if (!rate && products.some((p) => p.currency === "USD")) {
       throw httpError(422, "سعر الصرف مطلوب لأنو في منتجات بالدولار");
     }
 
-    const toRow = type === "retail" ? (p) => retailRow(p, rate, margin) : (p) => wholesaleRow(p, rate);
+    // الراوت بيتحقق من الشرائح، هون بس منقرأها
+    const tiers = pricing === "tiers" ? parseTiers(req.query.tiers).tiers : null;
+    const useDirect = req.query.useDirect === "1";
+
+    let toRow;
+    if (type !== "retail") toRow = (p) => wholesaleRow(p, rate);
+    else if (pricing === "direct") toRow = (p) => directRow(p, rate);
+    else {
+      const calc = pricing === "tiers" ? (p) => tiersRow(p, rate, tiers) : (p) => retailRow(p, rate, margin);
+      toRow = useDirect ? withDirect(calc, rate) : calc;
+    }
+    // cost = سعر الجملة للوحدة بالليرة: للعرض بالتطبيق بس (شراء جنب المبيع)، الـ HTML والملفات ما بتطبعه
+    if (type === "retail") {
+      const priceRow = toRow;
+      toRow = (p) => ({ ...priceRow(p), cost: wholesaleRow(p, rate).unitPrice });
+    }
 
     const sectionOf = (cat, title) => ({
       categoryId: cat._id,
@@ -71,7 +108,10 @@ export const getPriceList = async (req, res, next) => {
     const data = {
       type,
       category: { _id: category._id, name: category.name },
-      ...(type === "retail" ? { margin } : { rate }), // الزبون ما بيشوف سعر الصرف
+      // الزبون ما بيشوف سعر الصرف. margin بس مع pricing=margin
+      ...(type === "retail"
+        ? { pricing, ...(pricing === "margin" && { margin }), ...(pricing === "tiers" && { tiers }) }
+        : { rate }),
       generatedAt: new Date(),
       total: products.length,
       sections,
@@ -102,7 +142,7 @@ const renderHtml = ({ type, category, rate, generatedAt, total, sections }) => {
 
   const rowHtml = (p) =>
     isRetail
-      ? `<tr><td class="num">${++n}</td><td>${escapeHtml(p.productName)}</td><td class="price">${fmt(p.price)}</td></tr>`
+      ? `<tr><td class="num">${++n}</td><td>${escapeHtml(p.productName)}</td><td class="price">${p.price == null ? "—" : fmt(p.price)}</td></tr>`
       : `<tr><td class="num">${++n}</td><td>${escapeHtml(p.productName)}</td><td class="c">${fmt(p.unitsPerPackage)}</td><td class="price">${fmt(p.packagePrice)}</td><td class="price">${fmt(p.unitPrice)}</td></tr>`;
 
   const rows = sections
