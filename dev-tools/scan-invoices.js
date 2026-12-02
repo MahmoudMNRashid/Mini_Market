@@ -8,8 +8,8 @@ import "dotenv/config";
 import { readdir, readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { scanInvoice, defaultModel } from "../v2/utils/invoiceScan.js";
-import { checkInvoice, checkLine } from "../v2/utils/invoiceCheck.js";
+import { scanInvoice, defaultModel } from "../utils/invoiceScan.js";
+import { checkInvoice, checkLine } from "../utils/invoiceCheck.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const samplesDir = path.join(here, "invoice-samples");

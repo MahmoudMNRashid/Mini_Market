@@ -11,17 +11,17 @@
 import fs from "fs";
 import dns from "dns";
 import mongoose from "mongoose";
-import ProductV2 from "../v2/models/product.js";
-import UserV2 from "../v2/models/user.js";
-import PriceHistory from "../v2/models/priceHistory.js";
-import InvoiceAlias from "../v2/models/invoiceAlias.js";
-import { staleCutoff, summarizeStale } from "../v2/utils/staleProducts.js";
+import ProductV2 from "../models/product.js";
+import UserV2 from "../models/user.js";
+import PriceHistory from "../models/priceHistory.js";
+import InvoiceAlias from "../models/invoiceAlias.js";
+import { staleCutoff, summarizeStale } from "../utils/staleProducts.js";
 
 const APPLY = process.argv.includes("--apply");
 const DAYS = Number(process.argv.find((a) => a.startsWith("--days="))?.split("=")[1] ?? 400);
 
 async function connectDb() {
-  // نفس اتصال util/connect.js بدون ما نشغّل السيرفر
+  // نفس اتصال utils/connect.js بدون ما نشغّل السيرفر
   dns.setServers(["8.8.8.8", "1.1.1.1"]);
   const hosts = [
     "ac-d8kj711-shard-00-00.qdwwmja.mongodb.net:27017",

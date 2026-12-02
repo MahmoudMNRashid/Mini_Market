@@ -1,19 +1,19 @@
 import dotenv from "dotenv";
 dotenv.config(); // ← لازم تكون أول شي
 
-import { connect, app } from "./util/connect.js";
+import { connect, app } from "./utils/connect.js";
 import bodyParser from "body-parser";
 import multer from "multer";
 import { fileURLToPath } from "url";
 
-import authRouteV2 from "./v2/routes/auth.js";
-import adminRouteV2 from "./v2/routes/admin.js";
-import categoryRouteV2 from "./v2/routes/category.js";
-import productRouteV2 from "./v2/routes/product.js";
-import priceListRouteV2 from "./v2/routes/priceList.js";
-import logsRouteV2 from "./v2/routes/logs.js";
-import invoiceRouteV2 from "./v2/routes/invoice.js";
-import { recordServerError } from "./v2/controllers/errorLog.js";
+import authRoute from "./routes/auth.js";
+import adminRoute from "./routes/admin.js";
+import categoryRoute from "./routes/category.js";
+import productRoute from "./routes/product.js";
+import priceListRoute from "./routes/priceList.js";
+import logsRoute from "./routes/logs.js";
+import invoiceRoute from "./routes/invoice.js";
+import { recordServerError } from "./controllers/errorLog.js";
 connect();
 app.get("/test", async (req, res) => {
   res.status(200).json({ message: "hello" });
@@ -26,14 +26,14 @@ app.get("/app", (req, res) => res.redirect(302, APK_URL));
 
 // أداة الفئات (dev-tools/categories.html): /tools/categories من أي مكان
 // الصفحة ما فيها أسرار: بدها تسجيل دخول، وكل الكتابة بتمرق من الـ API المحمي.
-// منطقها (ES modules) بيجي من السيرفر، والملفات محددة بالاسم (مش كل v2/utils).
+// منطقها (ES modules) بيجي من السيرفر، والملفات محددة بالاسم (مش كل utils).
 // Vercel: الملفات مضافة بـ includeFiles بـ vercel.json (ما حدا بيعملها import)
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 const TOOL_FILES = ["categoryImport.js", "productLink.js", "search.js", "httpError.js"];
 app.get("/tools/categories", (req, res) => res.sendFile(here("./dev-tools/categories.html")));
 app.get("/tools/utils/:file", (req, res, next) => {
   if (!TOOL_FILES.includes(req.params.file)) return next();
-  res.type("application/javascript").sendFile(here("./v2/utils/" + req.params.file));
+  res.type("application/javascript").sendFile(here("./utils/" + req.params.file));
 });
 app.get("/dev/categories", (req, res) => res.redirect(301, "/tools/categories")); // الرابط القديم
 
@@ -53,13 +53,13 @@ app.use((req, res, next) => {
 });
 
 app.use(multer({}).array("assets"));
-app.use("/api/v2/auth", authRouteV2);
-app.use("/api/v2/admin", adminRouteV2);
-app.use("/api/v2/categories", categoryRouteV2);
-app.use("/api/v2/products", productRouteV2);
-app.use("/api/v2/price-list", priceListRouteV2);
-app.use("/api/v2/logs", logsRouteV2);
-app.use("/api/v2/invoices", invoiceRouteV2);
+app.use("/api/v2/auth", authRoute);
+app.use("/api/v2/admin", adminRoute);
+app.use("/api/v2/categories", categoryRoute);
+app.use("/api/v2/products", productRoute);
+app.use("/api/v2/price-list", priceListRoute);
+app.use("/api/v2/logs", logsRoute);
+app.use("/api/v2/invoices", invoiceRoute);
 app.use(async (error, req, res, next) => {
   const status = error.statusCode || error.status || 500;
   // 5xx بس بينحفظ بسجل الأخطاء (تبويب الإدارة). منستنّاه لأنو Vercel بيوقف الشغل بعد الرد

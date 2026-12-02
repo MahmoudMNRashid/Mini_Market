@@ -7,8 +7,8 @@
       "config": {
         "includeFiles": [
           "dev-tools/categories.html",
-          "v2/utils/categoryImport.js",
-          "v2/utils/productLink.js"
+          "utils/categoryImport.js",
+          "utils/productLink.js"
         ]
       }
     }
