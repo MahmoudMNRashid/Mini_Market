@@ -6,7 +6,6 @@ import bodyParser from "body-parser";
 import multer from "multer";
 import { fileURLToPath } from "url";
 
-import productRoute from "./routes/product.js";
 import authRouteV2 from "./v2/routes/auth.js";
 import adminRouteV2 from "./v2/routes/admin.js";
 import categoryRouteV2 from "./v2/routes/category.js";
@@ -61,7 +60,6 @@ app.use("/api/v2/products", productRouteV2);
 app.use("/api/v2/price-list", priceListRouteV2);
 app.use("/api/v2/logs", logsRouteV2);
 app.use("/api/v2/invoices", invoiceRouteV2);
-app.use("/product", productRoute);
 app.use(async (error, req, res, next) => {
   const status = error.statusCode || error.status || 500;
   // 5xx بس بينحفظ بسجل الأخطاء (تبويب الإدارة). منستنّاه لأنو Vercel بيوقف الشغل بعد الرد
