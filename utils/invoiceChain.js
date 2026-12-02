@@ -5,8 +5,10 @@ export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 
 // مجانية وبتقبل صور (تأكدنا من openrouter.ai/api/v1/models بتاريخ 2026-12-02)
 export const DEFAULT_OPENROUTER_MODELS = [
-  "google/gemma-4-31b-it:free", // الأفضل بخط اليد العربي بتجارب المطوّر
+  // nemotron أول: بمقارنة 2026-12-03 على 7 فواتير حقيقية نجح بالسبعة (25–87 ثانية، متوسط ~48)
+  // و gemma-4-31b و 26b فشلوا بالكل ("Provider returned error")، بس منخليهن بعده يمكن يرجعوا
   "nvidia/nemotron-3.5-super-vl:free",
+  "google/gemma-4-31b-it:free", // الأفضل بخط اليد العربي بتجارب المطوّر (لما يكون شغّال)
   "google/gemma-4-26b-a4b-it:free",
   "openrouter/free", // يختار هو أي نموذج مجاني متاح
 ];
@@ -56,7 +58,8 @@ export const nextStep = (provider, err) => {
 // مهلة المحاولة بالملّي ثانية. 0 ← ما في وقت كافي، لا تحاول
 // left: الوقت الباقي من المهلة الكلية، reserve: وقت منحجزه لمحاولات Gemini بآخر السلسلة
 export const MIN_ATTEMPT_MS = 8_000;
-const MAX_ATTEMPT_MS = { openrouter: 22_000, gemini: 40_000 };
+// nemotron بطيء (لحد ~87 ثانية) ← محاولة OpenRouter بتاخد كل الوقت الباقي ناقص حصة Gemini
+const MAX_ATTEMPT_MS = { openrouter: 72_000, gemini: 40_000 };
 
 export const attemptTimeout = ({ provider, left, reserve = 0 }) => {
   const usable = left - reserve;

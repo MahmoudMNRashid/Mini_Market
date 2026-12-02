@@ -15,8 +15,8 @@ const ids = (chain) => chain.map((s) => `${s.provider}:${s.model}`);
 test("السلسلة: OpenRouter بالترتيب ثم Gemini آخر شي", () => {
   const chain = buildChain({ OPENROUTER_API_KEY: "k", GEMINI_API_KEY: "g" });
   assert.deepEqual(ids(chain), [
-    "openrouter:google/gemma-4-31b-it:free",
     "openrouter:nvidia/nemotron-3.5-super-vl:free",
+    "openrouter:google/gemma-4-31b-it:free",
     "openrouter:google/gemma-4-26b-a4b-it:free",
     "openrouter:openrouter/free",
     "gemini:gemini-3.6-flash",
@@ -62,16 +62,16 @@ test("قرار الإعادة: Gemini", () => {
 });
 
 test("المهلة: بتحترم الحد الأقصى والحجز", () => {
-  assert.equal(attemptTimeout({ provider: "openrouter", left: 85_000, reserve: 20_000 }), 22_000);
+  assert.equal(attemptTimeout({ provider: "openrouter", left: 85_000, reserve: 20_000 }), 65_000);
   assert.equal(attemptTimeout({ provider: "openrouter", left: 35_000, reserve: 20_000 }), 15_000);
   assert.equal(attemptTimeout({ provider: "openrouter", left: 27_000, reserve: 20_000 }), 0);
   assert.equal(attemptTimeout({ provider: "gemini", left: 60_000 }), 40_000);
   assert.equal(attemptTimeout({ provider: "gemini", left: 5_000 }), 0);
 });
 
-test("المهل: الأسوأ حالة بتبقى تحت 85 ثانية", () => {
+test("المهل: الأسوأ حالة بتبقى تحت 92 ثانية", () => {
   // 4 نماذج OpenRouter كل واحد ياخد كامل مهلته، وبعدين Gemini لازم يضل إلو مجال
-  let left = 85_000;
+  let left = 92_000;
   for (let i = 0; i < 4; i++) left -= attemptTimeout({ provider: "openrouter", left, reserve: 20_000 });
   assert.ok(left >= 8_000, `left=${left}`);
 });

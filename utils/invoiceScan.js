@@ -163,7 +163,7 @@ export const scanInvoice = async ({ buffer, mimeType, model, provider = "gemini"
 
 // ── السلسلة: OpenRouter (4 نماذج مجانية) ثم Gemini ─────────────────────────
 // deadlineMs: الوقت الكلي المسموح (Vercel بيقطع الطلب بعد 100 ثانية: Settings → Functions)
-export const scanInvoiceWithFallback = async ({ buffer, mimeType, deadlineMs = Number(process.env.SCAN_DEADLINE_MS) || 85_000 }) => {
+export const scanInvoiceWithFallback = async ({ buffer, mimeType, deadlineMs = Number(process.env.SCAN_DEADLINE_MS) || 92_000 }) => {
   const started = Date.now();
   const chain = buildChain(process.env);
   const skipped = new Set(); // مزوّدين مفتاحهم ما اشتغل
